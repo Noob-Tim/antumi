@@ -9528,6 +9528,10 @@ export const MESSAGES = {
     "zh": "完成 {done} 项",
     "en": "{done} completed"
   },
+  "SquadWorkPanel.memberKeepsMode": {
+    "zh": "{value1} 仍按「{value2}」做完手上这项工作，之后的开发工作再用新权限",
+    "en": "{value1} finishes the work in hand in “{value2}”; development work after it uses the new permissions"
+  },
   "SquadWorkPanel.pastRuns": {
     "zh": "历史运行",
     "en": "Past runs"

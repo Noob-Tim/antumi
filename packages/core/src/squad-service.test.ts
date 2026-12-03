@@ -914,6 +914,18 @@ describe('squad execution', () => {
     expect(args[args.indexOf('--permission-mode') + 1]).toBe('acceptEdits')
   })
 
+  it('lets develop work under way finish in its mode when its agent was started without leave to bypass', async () => {
+    await start(); const first = await dispatch(id(2))
+    await releaseLeader()
+    const developer = current().works.find((work) => work.id === first.id)!
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const run = await squads.setPermissionMode(current().id, 'bypass', true)
+    logged.mockRestore()
+    expect(run).toMatchObject({ permissionMode: 'bypass', allowBypass: true })
+    expect(changed.at(-1)).toMatchObject({ permissionMode: 'bypass', allowBypass: true })
+    expect(daemon.written(workSession(developer)).filter((frame) => JSON.stringify(frame).includes('set_permission_mode'))).toEqual([])
+    expect(chats.get(developer.conversationId!).chatOptions?.permissionMode).toBe('ask')
+  })
   it('refuses a mode the developers do not share or a run that is over, and keeps the new mode across a pause', async () => {
     const run = await start()
     await expect(squads.setPermissionMode(run.id, 'bypass')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
