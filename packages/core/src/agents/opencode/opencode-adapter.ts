@@ -8,6 +8,7 @@ import { OPENCODE_MODES, OpenCodeAcp } from './opencode-acp'
 import { detectOpenCode, opencodeCatalog, opencodeCompatible, opencodeInstallation, requireOpenCode } from './opencode-cli'
 import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV } from '../../provider-launch'
 import { opencodeConfig, opencodeProviderModels } from './opencode-config'
+import { opencodeMcpToolName } from './opencode-dialect'
 import { opencodeRewind } from './opencode-rewind'
 
 const readyFile = (stage: AgentStage) => mcpReadyFile(stage, 'opencode')
@@ -27,7 +28,13 @@ export const opencode: AgentAdapter = {
   transcripts: opencodeTranscripts(),
   maintenance: {
     packageName: '@opencode/cli',
-    brew: { name: 'opencode', cask: false },
+    // OpenCode's own tap, sst/tap before it moved, keeps opencode on 1.x and ships 2.x as opencode-v2,
+    // which conflicts with it.
+    brew: {
+      name: 'opencode',
+      cask: false,
+      tap: { names: ['anomalyco/tap', 'sst/tap'], formulae: ['opencode-v2'], latestUrl: 'https://registry.npmjs.org/@opencode/cli/latest', replaced: { opencode: 'opencode-v2' } }
+    },
     native: {
       roots: { darwin: ['.opencode/bin'], linux: ['.opencode/bin'] },
       args: ['upgrade'],
@@ -61,6 +68,7 @@ export const opencode: AgentAdapter = {
   // Its agents allow every tool unless the user's config says otherwise, Antumi's terminal tools
   // among them, so Antumi asks in the chat.
   mcpApproval: 'antumi',
+  mcpToolName: opencodeMcpToolName,
   catalog: opencodeCatalog,
   detect: detectOpenCode,
   installation: opencodeInstallation,

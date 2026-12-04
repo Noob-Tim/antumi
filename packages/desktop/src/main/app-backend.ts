@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { compareVersions, type CoreEndpoint } from '@antumi/protocol'
 import { antumiPaths, readCoreEndpoint } from '@antumi/protocol/node'
 import type { BackendAccess, BackendLocation, BackendLocationState, BackendProblem } from '../shared/backend-location'
-import { ensureBackend, replaceOldDaemon } from './backend'
+import { ensureBackend, replaceOldDaemon, restoreCore } from './backend'
 import { readBackendLocation, writeBackendLocation } from './backend-location'
 import { backendAccess, type BackendElsewhere, type BackendFiles } from './linux-backend/backend-elsewhere'
 import { bundledLinuxBackend, type LinuxArch } from './linux-backend/bundled-archive'
@@ -38,12 +38,16 @@ export type AppBackendOptions = {
 }
 
 
+const RESTORE_CHECK_MS = 5_000
+
 export class AppBackend {
   private chosen: BackendLocation = { kind: 'local' }
   private session: BackendElsewhere | null = null
   private problem: BackendProblem | null = null
   private decided: Promise<void> | null = null
   private started: Promise<void> | null = null
+  private restoring: Promise<void> | null = null
+  private restoreChecked = 0
 
   constructor(private readonly options: AppBackendOptions) {}
 
@@ -107,6 +111,20 @@ export class AppBackend {
   async coreEndpoint(): Promise<CoreEndpoint | null> {
     await this.decide()
     return this.session ? this.session.endpoint() : readCoreEndpoint()
+  }
+
+  // Asked while a window looks for core, which it does only without one: brings back this machine's
+  // core if it went away after launch. Not before the launch's own start, and at most every few
+  // seconds however many windows retry.
+  restoreCore(): void {
+    if (!this.started || this.restoring || Date.now() - this.restoreChecked < RESTORE_CHECK_MS) return
+    this.restoring = this.started
+      .then(() => (this.session ? undefined : restoreCore()))
+      .catch((error: unknown) => console.error('[antumi] core was not started again', error))
+      .finally(() => {
+        this.restoring = null
+        this.restoreChecked = Date.now()
+      })
   }
 
   async replaceOldDaemon(): Promise<void> {

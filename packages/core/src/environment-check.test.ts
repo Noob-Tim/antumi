@@ -33,7 +33,7 @@ describe('environment check', () => {
   })
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }) })
   // These agents offer installation even when no companion app is present.
-  const others = (installations: readonly { agent: string }[] = []) => installations.filter((each) => each.agent !== 'antigravity' && each.agent !== 'kimi' && each.agent !== 'gemini' && each.agent !== 'codebuddy' && each.agent !== 'codearts' && each.agent !== 'trae' && each.agent !== 'omp')
+  const others = (installations: readonly { agent: string }[] = []) => installations.filter((each) => each.agent !== 'antigravity' && each.agent !== 'kimi' && each.agent !== 'gemini' && each.agent !== 'codebuddy' && each.agent !== 'codearts' && each.agent !== 'trae' && each.agent !== 'omp' && each.agent !== 'workbuddy' && each.agent !== 'mcode')
 
   it('reads the first dotted triple as the version', () => {
     expect(parseVersion('git version 2.39.3 (Apple Git-145)')).toBe('2.39.3')
@@ -41,6 +41,17 @@ describe('environment check', () => {
     expect(parseVersion('codex-cli 0.156.1')).toBe('0.156.1')
     expect(parseVersion('nothing here')).toBeNull()
   })
+
+  it('closes stdin on version probes that wait for the end of redirected input', async () => {
+    // aider has no custom detector: its version goes through the generic probe.
+    const command = writeTestNodeCommand(bin, 'aider', "process.stdin.on('end', () => console.log('aider 0.99.0')); process.stdin.resume()")
+    const service = new EnvironmentService({ pathEnv: bin, platform: process.platform, applicationDirs: [root], signedIn: {} })
+    const environment = await service.check()
+    expect(environment.detectedAgents?.find((agent) => agent.id === 'aider')).toMatchObject({
+      locations: [{ source: 'cli', path: command }],
+      cliCheck: { status: 'responded', version: '0.99.0', reason: null }
+    })
+  }, 15_000)
 
   it('uses the sign-in hook when a custom detector leaves authentication unknown', async () => {
     vi.spyOn(codebuddy, 'detect').mockResolvedValue({ status: 'ok', version: '2.185.0', path: '/codebuddy', signedIn: null })
@@ -203,11 +214,13 @@ describe('environment check', () => {
         { tool: 'codearts', status: 'missing', version: null, path: null, signedIn: null },
         { tool: 'trae', status: 'missing', version: null, path: null, signedIn: null },
         { tool: 'omp', status: 'missing', version: null, path: null, signedIn: null },
-        { tool: 'hermes', status: 'missing', version: null, path: null, signedIn: null }
+        { tool: 'hermes', status: 'missing', version: null, path: null, signedIn: null },
+        { tool: 'workbuddy', status: 'missing', version: null, path: null, signedIn: null },
+        { tool: 'mcode', status: 'missing', version: null, path: null, signedIn: null }
       ],
       detectedAgents: [{ id: 'claude', name: 'Claude Code', locations: [{ source: 'cli', path: path.join(bin, 'claude') }] }],
       // Antumi downloads Antigravity's server itself, so offers it with no application found.
-      cliInstallations: [expect.objectContaining({ agent: 'antigravity' }), expect.objectContaining({ agent: 'kimi' }), expect.objectContaining({ agent: 'gemini' }), expect.objectContaining({ agent: 'codebuddy' }), expect.objectContaining({ agent: 'codearts' }), expect.objectContaining({ agent: 'trae' }), expect.objectContaining({ agent: 'omp' })],
+      cliInstallations: [expect.objectContaining({ agent: 'antigravity' }), expect.objectContaining({ agent: 'kimi' }), expect.objectContaining({ agent: 'gemini' }), expect.objectContaining({ agent: 'codebuddy' }), expect.objectContaining({ agent: 'codearts' }), expect.objectContaining({ agent: 'trae' }), expect.objectContaining({ agent: 'omp' }), expect.objectContaining({ agent: 'workbuddy' }), expect.objectContaining({ agent: 'mcode' })],
       searchPath: [bin],
       checkedAt: 1000
     })

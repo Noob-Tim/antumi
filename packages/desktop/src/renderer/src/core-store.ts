@@ -1,8 +1,8 @@
-import type { AgentProfile, AutoInvestigationRun, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentProfile, AutoInvestigationRun, WorkbuddyPlugin, WorkFailureNotice } from '@antumi/protocol'
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLocale, t } from './i18n'
-import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountKey, type AgentAccounts } from '@antumi/protocol'
+import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import {
@@ -16,6 +16,7 @@ import {
   type AgentProxyStatus,
   type AgentProxyTestResult,
   type AgentUsage,
+  type QuotaAlert,
   type ResetCreditOutcome,
   type LoginNotice,
   type LoginPrompt,
@@ -70,6 +71,7 @@ import { focusBrowserConversation, focusBrowserTab, receiveBrowserTabs } from '.
 import type { InspectorTab } from './components/Inspector'
 import type { ChatEdit, InspectorFile } from './inspector-file'
 import { resolveCoreEndpoint } from './core-endpoint'
+import { connectionFailure } from './connection-failure'
 import { agentLabel, reasonText } from './labels'
 import { accountName } from './agent-accounts'
 import { askProjectTrust } from './project-trust'
@@ -108,7 +110,10 @@ export type LoginState = {
 
 export type CoreState = {
   connection: ConnectionState
+  // Why the last attempt to reach core failed; null once connected.
+  connectionError: string | null
   rpc: RpcConnection | null
+  quotaAlert: QuotaAlert | null
   workFailure: WorkFailureNotice | null
   // The latest automatic run core stopped because its issue changed, or whose question on the
   // issue went unanswered, to tell the user of.
@@ -280,7 +285,9 @@ export type CoreState = {
 
 export const useCore = create<CoreState>()(() => ({
   connection: 'connecting',
+  connectionError: null,
   rpc: null,
+  quotaAlert: null,
   workFailure: null,
   sourceRunStopped: null,
   tasks: {},
@@ -1391,8 +1398,8 @@ export async function refreshUsage(): Promise<void> {
 
 // Signs in to a new account in the terminal panel, which opens on it.
 // With a key, signed in with it at once; without, in the terminal panel, which opens on it.
-export async function addAccount(agent: AgentKind, label: string | null, key?: AccountKey, site?: string): Promise<{ id: string; signingIn: boolean } | null> {
-  const added = await perform((rpc) => rpc.call('accounts.add', { agent, label, ...(key ? { key } : {}), ...(site ? { site } : {}) }))
+export async function addAccount(agent: AgentKind, label: string | null, key?: AccountKey, site?: string, browserEdition?: string): Promise<{ id: string; signingIn: boolean } | null> {
+  const added = await perform((rpc) => rpc.call('accounts.add', { agent, label, ...(key ? { key } : {}), ...(site ? { site } : {}), ...(browserEdition ? { browserEdition } : {}) }))
   if (added?.terminal) showTerminalOf(added.terminal)
   return added ? { id: added.account.id, signingIn: Boolean(added.terminal) } : null
 }
@@ -1416,6 +1423,61 @@ export async function signInLink(agent: AgentKind, id: string): Promise<string |
 
 export async function setAccountKey(agent: AgentKind, id: string, key: AccountKey): Promise<boolean> {
   return await perform((rpc) => rpc.call('accounts.setKey', { agent, id, key })) !== null
+}
+
+// The token and user id a WorkBuddy account is given to read its credits with, and the choice to claim the day's check-in with it.
+export async function setAccountCredits(agent: AgentKind, id: string, credits: AccountCredits): Promise<boolean> {
+  return await perform((rpc) => rpc.call('accounts.setCredits', { agent, id, credits })) !== null
+}
+
+// The page a WorkBuddy account's browser sign-in goes on at (the sign-in waits in core), or null when core could not begin it.
+export async function beginAccountBrowserSignIn(agent: AgentKind, id: string): Promise<string | null> {
+  return (await perform((rpc) => rpc.call('accounts.beginBrowserSignIn', { agent, id })))?.url ?? null
+}
+
+// How the browser sign-in stands; asked quietly, the next ask tries again.
+export async function accountBrowserSignInState(agent: AgentKind, id: string): Promise<{ state: 'none' | 'waiting' | 'done' | 'failed'; error: string | null } | null> {
+  const { rpc } = useCore.getState()
+  if (!rpc) return null
+  try {
+    return await rpc.call('accounts.browserSignInState', { agent, id })
+  } catch {
+    return null
+  }
+}
+
+// WorkBuddy's plugins from its two marketplaces (workbuddy.plugins), downloaded on the first ask; null when core cannot say.
+export async function workbuddyPlugins(): Promise<WorkbuddyPlugin[] | null> {
+  return (await perform((rpc) => rpc.call('workbuddy.plugins', {})))?.plugins ?? null
+}
+
+export async function installWorkbuddyPlugin(id: string): Promise<boolean> {
+  return await perform((rpc) => rpc.call('workbuddy.installPlugin', { id })) !== null
+}
+
+export async function uninstallWorkbuddyPlugin(id: string): Promise<boolean> {
+  return await perform((rpc) => rpc.call('workbuddy.uninstallPlugin', { id })) !== null
+}
+
+export function useWorkbuddyPluginsSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('workbuddy-plugins') ?? false)
+}
+
+export function useAccountBrowserSignInSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-browser-sign-in') ?? false)
+}
+
+export async function clearAccountCredits(agent: AgentKind, id: string): Promise<void> {
+  await perform((rpc) => rpc.call('accounts.clearCredits', { agent, id }))
+}
+
+export async function setAccountCheckin(agent: AgentKind, id: string, checkin: boolean): Promise<void> {
+  await perform((rpc) => rpc.call('accounts.setCheckin', { agent, id, checkin }))
+}
+
+// Whether core reads an account's credits with a token the user gives it (accounts.setCredits).
+export function useAccountCreditsSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-credits') ?? false)
 }
 
 export async function setConversationAccount(id: string, account: string | null): Promise<void> {
@@ -1828,13 +1890,15 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
     for (;;) {
       const endpoint = await resolveCoreEndpoint()
       if (!endpoint) {
-        useCore.setState({ connection: 'waiting-for-core', rpc: null })
+        useCore.setState({ connection: 'waiting-for-core', connectionError: null, rpc: null })
         await sleep(RETRY_MS)
         continue
       }
+      let opened: RpcConnection | null = null
       try {
         useCore.setState({ connection: 'connecting' })
         const rpc = await connectRpc(coreUrl(endpoint))
+        opened = rpc
         let initialized = false
         const taskChanges = new Map<string, Task | null>()
         const conversationChanges = new Map<string, Conversation | null>()
@@ -1898,6 +1962,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
             return { conversations, selectedConversationId: s.selectedConversationId === id ? other : s.selectedConversationId }
           })
         })
+        if (full && rpc.features.includes('quota-alerts')) rpc.on('quota.alert', (quotaAlert) => useCore.setState({ quotaAlert }))
         if (withPetContext) rpc.on('conversations.workFailed', (workFailure) => useCore.setState({ workFailure }))
         rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => receiveChatItems(conversationId, items, replaceStage))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))
@@ -2018,6 +2083,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         useCore.setState((s) => ({
           rpc,
           connection: 'connected',
+          connectionError: null,
           tasks: replaySummaryChanges(tasks, taskChanges),
           conversations: replaySummaryChanges(Object.values(conversations ?? s.conversations), conversationChanges),
           schedules: changedSchedules ?? schedules,
@@ -2048,8 +2114,13 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         taskChanges.clear()
         conversationChanges.clear()
         await rpc.closed
-      } catch {
-        // Fall through to retry; the badge already shows we're not connected.
+      } catch (error) {
+        // A connection that failed while loading stays open otherwise, one more for every retry.
+        opened?.close()
+        const failure = connectionFailure(error)
+        // Said once per reason, not every second.
+        if (failure !== useCore.getState().connectionError) console.warn('[antumi] cannot use core', error)
+        useCore.setState({ connectionError: failure })
       }
       // A sign-in belongs to the connection that started it; core has dropped it.
       useCore.setState({ rpc: null, connection: 'connecting', login: null, environment: null })
